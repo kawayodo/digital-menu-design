@@ -128,6 +128,8 @@
 
 <!-- 商品データ・オプション定義・翻訳辞書（xlsx から生成。ここだけ差し替えられるように分離） -->
 <script src="menu-data.js"></script>
+<!-- 価格・売り切れ・非表示を Google スプレッドシート（ウェブ公開の CSV）から上書きする -->
+<script src="menu-settings.js"></script>
 <script>
 /* ============================================================
    State
@@ -276,8 +278,12 @@ function foodThenDrinks(lines) {
   return lines.filter(l => !lineIsDrink(l)).concat(lines.filter(lineIsDrink));
 }
 
+// スプレッドシートで「非表示」にしたサイズは出さない。全サイズが非表示の商品は商品ごと出さない
+function visibleVariants(p) { return p.variants.filter(v => !v.hidden); }
+function isOrderable(v) { return !v.hidden && !v.soldOut; }
+
 function productsForService(service) {
-  return PRODUCTS.filter(p => p.service === service);
+  return PRODUCTS.filter(p => p.service === service && visibleVariants(p).length > 0);
 }
 
 // CATEGORIES の定義順に、その service で商品があるカテゴリだけを返す
@@ -402,7 +408,7 @@ function renderProductCard(p) {
       ${renderAllergens(p)}
       ${p.included ? `<div class="food-included"><span class="info-label">${esc(infoLabel + t().labelSep)}</span>${esc(p.included[currentLang])}</div>` : ""}
       <div class="variant-list">
-        ${isCourse ? renderCourseRow(p) : p.variants.map(v => renderVariantRow(p, v)).join("")}
+        ${isCourse ? renderCourseRow(p) : visibleVariants(p).map(v => renderVariantRow(p, v)).join("")}
       </div>
     </article>
   `;
@@ -417,9 +423,14 @@ function renderAllergens(p) {
   return `<div class="food-allergy"><span class="info-label">${esc(t().allergyLabel + t().labelSep)}</span>${esc(names)}</div>`;
 }
 
+// 売り切れの行は、追加ボタン・数量の代わりに「売り切れ」を出す
+function renderSoldOut() {
+  return `<span class="sold-out-badge">${esc(t().soldOut)}</span>`;
+}
+
 function renderVariantRow(p, v) {
   const count = variantCount(v.id);
-  const control = needsOptionSheet(p)
+  const control = v.soldOut ? renderSoldOut() : needsOptionSheet(p)
     ? `<button type="button" class="row-btn" data-open-sheet="${v.id}">${esc(t().add)}</button>
        ${renderInCart(v.id, count)}`
     : `<div class="stepper" data-variant="${v.id}">
@@ -428,7 +439,7 @@ function renderVariantRow(p, v) {
          <button type="button" class="stepper-plus" data-variant="${v.id}" aria-label="＋">＋</button>
        </div>`;
   return `
-    <div class="variant-row${v.size ? "" : " no-size"}">
+    <div class="variant-row${v.size ? "" : " no-size"}${v.soldOut ? " sold-out" : ""}">
       ${v.size ? `<span class="variant-size">${esc(v.size[currentLang])}</span>` : ""}
       <span class="variant-price">${yen(v.price)}</span>
       <div class="variant-control">${control}</div>
@@ -440,11 +451,11 @@ function renderVariantRow(p, v) {
 function renderCourseRow(p) {
   const v = p.variants[0];
   return `
-    <div class="variant-row no-size">
+    <div class="variant-row no-size${v.soldOut ? " sold-out" : ""}">
       <span class="variant-price">${yen(v.price)}</span>
       <div class="variant-control">
-        <button type="button" class="row-btn" data-open-sheet="${v.id}">${esc(t().choose)}</button>
-        ${renderInCart(v.id, variantCount(v.id))}
+        ${v.soldOut ? renderSoldOut() : `<button type="button" class="row-btn" data-open-sheet="${v.id}">${esc(t().choose)}</button>
+        ${renderInCart(v.id, variantCount(v.id))}`}
       </div>
     </div>
   `;
@@ -492,6 +503,7 @@ function cartKey(variantId, selections) {
 }
 
 function addToCart(variantId, selections, qty) {
+  if (!isOrderable(VARIANT_MAP.get(variantId).variant)) return null;
   const key = cartKey(variantId, selections);
   const line = cart.find(l => l.key === key);
   if (line) line.qty += qty;
@@ -537,6 +549,8 @@ function restoreLine(item) {
   if (!item || typeof item !== "object") return null;
   const { variantId, selections, qty } = item;
   if (typeof variantId !== "string" || !VARIANT_MAP.has(variantId)) return null;
+  // 前回から売り切れ・非表示になった品はカートから外す
+  if (!isOrderable(VARIANT_MAP.get(variantId).variant)) return null;
   if (!Number.isInteger(qty) || qty < 1 || qty > 999) return null;
   if (!selections || typeof selections !== "object" || Array.isArray(selections)) return null;
   for (const g of Object.keys(selections)) {
@@ -652,7 +666,8 @@ function isSheetReady(s) {
 }
 
 function openSheet(variantId) {
-  const { product } = VARIANT_MAP.get(variantId);
+  const { product, variant } = VARIANT_MAP.get(variantId);
+  if (!isOrderable(variant)) return;
   const selections = {};
   applyDefaults(product, selections);
   sheet = { variantId, selections, qty: 1 };
@@ -1217,24 +1232,27 @@ function enterThroughNoren(service) {
 /* ============================================================
    Wiring
    ============================================================ */
-document.getElementById("entry-dinein").addEventListener("click", () => enterThroughNoren("dinein"));
-document.getElementById("entry-takeout").addEventListener("click", () => enterThroughNoren("takeout"));
+// メニュー設定（価格・売り切れ）を読み終えてからメニューを出す（入口の画面は先に出しておく）
+document.getElementById("entry-dinein").addEventListener("click", () => MENU_SETTINGS_READY.then(() => enterThroughNoren("dinein")));
+document.getElementById("entry-takeout").addEventListener("click", () => MENU_SETTINGS_READY.then(() => enterThroughNoren("takeout")));
 
 /* ============================================================
    Init
    ============================================================ */
-cart = loadCart();
-serveTiming = loadTiming();
 applyHtmlLang();
 renderLangBars();
 renderEntry();
-if (currentService) {
-  renderMenu();
-  showScreen("menu-screen");
-  updateStickyOffsets();
-} else {
-  showScreen("entry-screen");
-}
+if (!currentService) showScreen("entry-screen");
+// カートの復元とメニューの描画は、価格・売り切れを読み終えてから（最大3秒。読めなければ前回の値か menu-data.js の値）
+MENU_SETTINGS_READY.then(() => {
+  cart = loadCart();
+  serveTiming = loadTiming();
+  if (currentService) {
+    renderMenu();
+    showScreen("menu-screen");
+    updateStickyOffsets();
+  }
+});
 </script>
 </body>
 </html>

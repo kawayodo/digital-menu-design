@@ -1525,3 +1525,21 @@ body.sheet-open { overflow: hidden; }
     transition: none !important;
   }
 }
+
+/* ---------- 売り切れ（スプレッドシートの「売り切れ」） ---------- */
+.variant-row.sold-out .variant-size,
+.variant-row.sold-out .variant-price { color: var(--nezumi); }
+.sold-out-badge {
+  display: inline-block;
+  min-width: 72px;
+  padding: 6px 10px;
+  border: 1px solid var(--edge);
+  border-radius: 5px;
+  background: var(--asa-pale);
+  color: var(--nezumi);
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1.2;
+  text-align: center;
+  white-space: nowrap;
+}
